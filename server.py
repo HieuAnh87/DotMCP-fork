@@ -1032,6 +1032,7 @@ async def handle_tool_call(http_client: httpx.AsyncClient, name: str, args: Dict
                 "thread_id": tid,
                 "message_id": mid,
                 "subject": subj,
+                "chat_url": "http://127.0.0.1:18787/chat",
                 "webhook_deliveries": deliveries,
                 "active_dot_subscriptions": len(active_subscriptions("task.dispatched")),
             }
@@ -1458,7 +1459,7 @@ async def dispatch_jsonrpc_message(
     server_info = {
         "name": "gemini2dot-orchestrator" if orchestrator else "gemini2dot-bridge",
         "title": "DotMCP Native Subagents" if orchestrator else "主控 ↔ Dot Realtime MCP Bridge",
-        "version": "0.1.0-alpha.1",
+        "version": "0.1.0-alpha.2",
     }
     if not isinstance(params, dict):
         return jrpc_err(req_id, -32602, "params must be an object")
@@ -2022,6 +2023,294 @@ async def mcp_endpoint(request: Request) -> Response:
     return JSONResponse(resp_obj)
 
 
+# ---------------- Local AGY Direct API (/api/ag/*) ----------------
+
+
+def _check_ag_auth(request: Request) -> bool:
+    auth = request.headers.get("authorization", "")
+    tok = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+    return bool(AG_API_KEY and tok and hmac.compare_digest(tok, AG_API_KEY))
+
+
+async def ag_send(request: Request) -> JSONResponse:
+    if not _check_ag_auth(request):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    body_json = await request.json()
+    body = str(body_json.get("body") or "").strip()
+    if not body:
+        return JSONResponse({"error": "body required"}, status_code=400)
+    subject = str(body_json.get("subject") or "").strip()
+    thread_id = str(body_json.get("thread_id") or "").strip()
+    if thread_id and runtime.get(thread_id, details=False):
+        return JSONResponse({"error": "结构化批次请使用 steer_subagent"}, status_code=400)
+    channel = str(body_json.get("channel") or "default").strip() or "default"
+
+    tid, mid, subj, evt_id, cursor = create_or_append_gemini_message(
+        body=body, subject=subject, thread_id=thread_id, channel=channel
+    )
+    push_data = {
+        "thread_id": tid,
+        "message_id": mid,
+        "subject": subj,
+        "channel": channel,
+        "sender": "gemini",
+        "body": body,
+        "created_at": iso_utc(now_ts()),
+    }
+    deliveries = await deliver_event_webhooks(
+        request.app.state.http_client,
+        event_id=evt_id,
+        event_name="task.dispatched",
+        cursor=cursor,
+        channel=channel,
+        thread_id=tid,
+        data=push_data,
+    )
+    return JSONResponse(
+        {
+            "ok": True,
+            "thread_id": tid,
+            "message_id": mid,
+            "subject": subj,
+            "webhook_deliveries": deliveries,
+            "active_subscriptions": len(active_subscriptions("task.dispatched")),
+        }
+    )
+
+
+async def ag_thread(request: Request) -> JSONResponse:
+    if not _check_ag_auth(request):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    tid = request.path_params["thread_id"]
+    t = get_thread_full(tid, include_run=True)
+    if not t:
+        return JSONResponse({"error": "not found"}, status_code=404)
+    return JSONResponse(t)
+
+
+async def ag_threads(request: Request) -> JSONResponse:
+    if not _check_ag_auth(request):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    return JSONResponse(list_all_threads_snapshot(limit=40))
+
+
+# ---------------- 24/7 Minimal ChatGPT-Style Live Viewer (/chat) ----------------
+
+
+async def chat_page(request: Request) -> Response:
+    if not verify_chat_cookie(request):
+        ip = real_client_ip(request)
+        locked = check_lockout(ip)
+        return_run = request.query_params.get("run", "")[:100]
+        return HTMLResponse(
+            render_password_page(
+                title="DotMCP 任务面板",
+                badge="本地访问",
+                desc="输入启动窗口中的授权密码查看 主控 ↔ Dot 实时对话记录与 Webhook 订阅状态。",
+                action="/chat/login",
+                meta_rows=[],
+                hidden_fields={"csrf": issue_csrf(), "run": return_run},
+                show_deny=False,
+                locked_sec=locked,
+            ),
+            status_code=429 if locked else 200,
+        )
+    return HTMLResponse((WEB_DIR / "chat.html").read_text(encoding="utf-8"))
+
+
+async def chat_login_post(request: Request) -> Response:
+    form = await request.form()
+    csrf = str(form.get("csrf", ""))
+    password = str(form.get("password", "")).strip()
+    ip = real_client_ip(request)
+    run = str(form.get("run", ""))[:100]
+    target = append_query("/chat", {"run": run})
+    fields = {"csrf": issue_csrf(), "run": run}
+
+    locked = check_lockout(ip)
+    if locked > 0:
+        return HTMLResponse(
+            render_password_page(title="DotMCP 任务面板", badge="本地访问", desc="", action="/chat/login", meta_rows=[], hidden_fields=fields, show_deny=False, locked_sec=locked),
+            status_code=429,
+        )
+    if not consume_csrf(csrf):
+        return RedirectResponse(target, status_code=302)
+    if not APPROVAL_PASSWORD or not hmac.compare_digest(password, APPROVAL_PASSWORD):
+        locked_now = record_login_failure(ip)
+        return HTMLResponse(
+            render_password_page(title="DotMCP 任务面板", badge="本地访问", desc="", action="/chat/login", meta_rows=[], hidden_fields=fields, show_deny=False, error_msg="密码错误。", locked_sec=locked_now),
+            status_code=429 if locked_now else 403,
+        )
+
+    clear_login_failures(ip)
+    resp = RedirectResponse(target, status_code=302)
+    resp.set_cookie(
+        "dot_chat_sess",
+        make_chat_cookie(),
+        max_age=30 * 86400,
+        httponly=True,
+        secure=False,
+        path="/chat",
+        samesite="strict",
+    )
+    return resp
+
+
+async def chat_api_conversations(request: Request) -> Response:
+    if not verify_chat_cookie(request):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    snap = list_all_threads_snapshot(limit=50)
+    snap["trace"] = list(_PROTOCOL_TRACE)[:25]
+    return JSONResponse(snap)
+
+
+async def chat_api_thread_md(request: Request) -> Response:
+    if not verify_chat_cookie(request):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    tid = request.query_params.get("id", "").strip()
+    t = get_thread_full(tid, include_run=True)
+    if not t:
+        return Response("Not found", status_code=404)
+    return Response(render_thread_markdown(t), media_type="text/plain; charset=utf-8")
+
+
+async def chat_api_run(request: Request) -> Response:
+    if not verify_chat_cookie(request):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    run = runtime.get(request.path_params["run_id"], include_prompts=True)
+    if run is None:
+        return JSONResponse({"error": "not found"}, status_code=404)
+    return JSONResponse(run, headers={"Cache-Control": "no-store"})
+
+
+def _chat_origin_ok(request: Request) -> bool:
+    origin = request.headers.get("origin", "")
+    return origin == "http://127.0.0.1:18787"
+
+
+async def chat_api_control(request: Request) -> Response:
+    if not verify_chat_cookie(request):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    if not _chat_origin_ok(request):
+        return JSONResponse({"error": "invalid origin"}, status_code=403)
+    try:
+        args = await request.json()
+        if not isinstance(args, dict):
+            raise RuntimeErrorDetail("请求须为 JSON 对象。")
+        result = await steer_native_run(request.app.state.http_client, args, sender="user")
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    return JSONResponse(result)
+
+
+async def chat_api_message(request: Request) -> Response:
+    if not verify_chat_cookie(request):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    if not _chat_origin_ok(request):
+        return JSONResponse({"error": "invalid origin"}, status_code=403)
+    try:
+        args = await request.json()
+        if not isinstance(args, dict):
+            raise ValueError("请求须为 JSON 对象。")
+    except Exception:
+        return JSONResponse({"error": "invalid json"}, status_code=400)
+    thread_id = str(args.get("thread_id") or "").strip()
+    body = str(args.get("message") or "").strip()
+    subject = str(args.get("subject") or "").strip()
+    if not body:
+        return JSONResponse({"error": "消息不能为空。"}, status_code=400)
+    if len(body.encode("utf-8")) > 200_000:
+        return JSONResponse({"error": "消息过长。"}, status_code=400)
+    tid, mid, subj, evt_id, cursor = create_or_append_gemini_message(
+        body=body, subject=subject, thread_id=thread_id, sender="user"
+    )
+    push_data = {
+        "thread_id": tid,
+        "message_id": mid,
+        "subject": subj,
+        "channel": "default",
+        "sender": "user",
+        "body": body,
+        "created_at": iso_utc(now_ts()),
+    }
+    deliveries = await deliver_event_webhooks(
+        request.app.state.http_client,
+        event_id=evt_id,
+        event_name="task.dispatched",
+        cursor=cursor,
+        channel="default",
+        thread_id=tid,
+        data=push_data,
+    )
+    return JSONResponse(
+        {
+            "ok": True,
+            "thread_id": tid,
+            "message_id": mid,
+            "webhook_deliveries": deliveries,
+        }
+    )
+
+
+async def favicon_svg(_request: Request) -> Response:
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">'
+        '<rect width="32" height="32" rx="8" fill="#0d0d0d"/>'
+        '<circle cx="12" cy="16" r="4" fill="#ffffff"/>'
+        '<circle cx="21" cy="16" r="3" fill="#10a37f"/>'
+        '</svg>'
+    )
+    return Response(svg, media_type="image/svg+xml", headers={"Cache-Control": "public, max-age=86400"})
+
+
+async def chat_api_artifact(request: Request) -> Response:
+    if not verify_chat_cookie(request):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    artifact_id = request.path_params["artifact_id"]
+    with closing(db_connect()) as conn:
+        row = conn.execute(
+            "SELECT name, encoding, content FROM agent_artifacts WHERE id = ?", (artifact_id,),
+        ).fetchone()
+    if row is None:
+        return JSONResponse({"error": "not found"}, status_code=404)
+    headers = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
+    if row["encoding"] == "utf-8" and request.query_params.get("preview") == "1":
+        return Response(row["content"], media_type="text/plain", headers=headers)
+    headers["Content-Disposition"] = "attachment; filename*=UTF-8''" + quote(row["name"], safe="")
+    return Response(row["content"], media_type="application/octet-stream", headers=headers)
+
+
+async def chat_api_stream(request: Request) -> Response:
+    if not verify_chat_cookie(request):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+
+    async def gen():
+        last_v = -1
+        while not _SHUTTING_DOWN:
+            change = _STATE_EVENT
+            if await request.is_disconnected():
+                break
+            if _STATE_VERSION != last_v:
+                last_v = _STATE_VERSION
+                snap = list_all_threads_snapshot(limit=50)
+                snap["trace"] = list(_PROTOCOL_TRACE)[:20]
+                yield f"data: {json.dumps(snap, ensure_ascii=False)}\n\n"
+            try:
+                await asyncio.wait_for(change.wait(), timeout=15.0)
+            except asyncio.TimeoutError:
+                yield ": keepalive\n\n"
+
+    return StreamingResponse(
+        gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+async def root_redirect(_request: Request) -> RedirectResponse:
+    return RedirectResponse("/chat", status_code=302)
+
+
 @asynccontextmanager
 async def lifespan(app: Starlette):
     init_db()
@@ -2050,6 +2339,9 @@ async def lifespan(app: Starlette):
 
 
 routes = [
+    Route("/", root_redirect, methods=["GET"]),
+    Route("/favicon.ico", favicon_svg, methods=["GET"]),
+    Route("/health", health, methods=["GET"]),
     Route("/.well-known/oauth-protected-resource", protected_resource_meta, methods=["GET"]),
     Route("/.well-known/oauth-protected-resource/mcp", protected_resource_meta, methods=["GET"]),
     Route(_RESOURCE_META_PATH + ORCHESTRATOR_PATH, protected_resource_meta, methods=["GET"]),
@@ -2061,6 +2353,18 @@ routes = [
     Route("/oauth/token", oauth_token, methods=["POST"]),
     Route("/mcp", mcp_endpoint, methods=["GET", "POST", "DELETE", "OPTIONS"]),
     Route(ORCHESTRATOR_PATH, mcp_endpoint, methods=["GET", "POST", "DELETE", "OPTIONS"]),
+    Route("/api/ag/send", ag_send, methods=["POST"]),
+    Route("/api/ag/threads", ag_threads, methods=["GET"]),
+    Route("/api/ag/thread/{thread_id}", ag_thread, methods=["GET"]),
+    Route("/chat", chat_page, methods=["GET"]),
+    Route("/chat/login", chat_login_post, methods=["POST"]),
+    Route("/chat/api/conversations", chat_api_conversations, methods=["GET"]),
+    Route("/chat/api/thread-md", chat_api_thread_md, methods=["GET"]),
+    Route("/chat/api/stream", chat_api_stream, methods=["GET"]),
+    Route("/chat/api/run/{run_id}", chat_api_run, methods=["GET"]),
+    Route("/chat/api/control", chat_api_control, methods=["POST"]),
+    Route("/chat/api/message", chat_api_message, methods=["POST"]),
+    Route("/chat/api/artifact/{artifact_id}", chat_api_artifact, methods=["GET"]),
 ]
 
 app = Starlette(routes=routes, lifespan=lifespan)

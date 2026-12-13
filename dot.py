@@ -4,6 +4,7 @@ import getpass
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import sys
 from urllib.parse import urlsplit
@@ -30,16 +31,37 @@ def stdio():
                                       "error": {"code": -32603, "message": "Check DotMCP local service"}}), flush=True)
 
 
-async def serve():
-    import ngrok
-    import uvicorn
-    DATA.mkdir(mode=0o700, exist_ok=True)
+def funnel_origin():
+    path = DATA / "funnel"
+    if path.exists():
+        value = path.read_text().strip()
+    else:
+        print("在另一终端执行 tailscale funnel --bg 18788，按提示启用公网访问。")
+        value = input("粘贴 Funnel HTTPS 地址（例如 https://device.example.ts.net）：").strip()
+    if not re.fullmatch(r"https://[a-z0-9-]+(?:[.][a-z0-9-]+)+[.]ts[.]net/?", value, re.I):
+        raise SystemExit("需要 Funnel 输出的 https://设备名.网络名.ts.net 根地址，不含 /mcp")
+    origin = value.rstrip("/").lower()
+    path.write_text(origin)
+    return origin
+
+
+async def open_ngrok():
+    try:
+        import ngrok
+    except ImportError:
+        raise SystemExit("请运行 uv run --extra ngrok dot.py ngrok") from None
     token = DATA / "ngrok"
     if not token.exists():
         value = getpass.getpass("ngrok authtoken (https://dashboard.ngrok.com/get-started/your-authtoken): ").strip()
         if not value:
             raise SystemExit("Missing ngrok authtoken")
         token.write_text(value)
+    return await ngrok.forward("127.0.0.1:18788", authtoken=token.read_text().strip())
+
+
+async def serve(mode="tailscale"):
+    import uvicorn
+    DATA.mkdir(mode=0o700, exist_ok=True)
     key = DATA / "client"
     if not key.exists():
         key.write_text(secrets.token_urlsafe(32))
@@ -51,8 +73,11 @@ async def serve():
             sock = socket.socket()
             sockets.append(sock)
             sock.bind(("127.0.0.1", port))
-        listener = await ngrok.forward("127.0.0.1:18788", authtoken=token.read_text().strip())
-        origin = listener.url()
+        if mode == "ngrok":
+            listener = await open_ngrok()
+            origin = listener.url()
+        else:
+            origin = funnel_origin()
         password = secrets.token_urlsafe(12)
         os.environ.update(PUBLIC_DOMAIN=urlsplit(origin).netloc, APPROVAL_PASSWORD=password,
                           AG_API_KEY=key.read_text().strip(), DOT_MCP_DB_PATH=str(DATA / "tasks.sqlite3"))
@@ -61,11 +86,13 @@ async def serve():
         async def router(scope, receive, send):
             if scope["type"] == "http":
                 local = scope["server"][1] == 18787
-                if local != (scope["path"].rstrip("/") == server.ORCHESTRATOR_PATH):
+                path = scope["path"].rstrip("/")
+                private = path in ("", "/health", server.ORCHESTRATOR_PATH, "/chat") or path.startswith(("/api/", "/chat/"))
+                if path != "/favicon.ico" and local != private:
                     return await server.Response(status_code=404)(scope, receive, send)
             await server.app(scope, receive, send)
 
-        print("Dot MCP:", origin + "/mcp", "\n授权密码:", password, "\n本地主控:", LOCAL,
+        print("本地面板: http://127.0.0.1:18787/chat\nDot MCP:", origin + "/mcp", "\n授权密码:", password, "\n本地主控:", LOCAL,
               "\nstdio: uv run --directory \"" + str(DATA.parent) + "\" dot.py stdio", flush=True)
         config = uvicorn.Config(router, proxy_headers=False, access_log=False, ws="none")
         await uvicorn.Server(config).serve(sockets=sockets)
@@ -80,5 +107,7 @@ if __name__ == "__main__":
     os.umask(0o077)
     if sys.argv[1:] == ["stdio"]:
         stdio()
+    elif sys.argv[1:] in ([], ["ngrok"]):
+        asyncio.run(serve(*sys.argv[1:]))
     else:
-        asyncio.run(serve())
+        raise SystemExit("uv run dot.py [stdio|ngrok]")
