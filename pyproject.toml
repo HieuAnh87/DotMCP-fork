@@ -1,0 +1,5 @@
+[project]
+name = "dotmcp-local"
+version = "0.1.0a1"
+requires-python = ">=3.12,<3.13"
+dependencies = ["httpx>=0.28,<1", "starlette>=0.47,<2", "uvicorn>=0.35,<1", "python-multipart>=0.0.20", "ngrok>=1.5,<2"]
