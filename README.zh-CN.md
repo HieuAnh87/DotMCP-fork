@@ -1,12 +1,14 @@
 # DotMCP
 
+[English](README.md) | 中文
+
 **有了 DotMCP，主代理就能像调用本地子代理一样，通过 MCP 调用 ChatGPT Dot 的原生子代理。**
 
 主代理可以让多个子代理同时在不同环境里工作，再把结果带回当前对话。比如排查一个升级后才出现的问题，你可以直接说：
 
 > 派一个子代理在本地项目里跑失败的测试，一个在干净的云电脑里用最小示例复现，再派一个用浏览器查新版文档。你把三边的结果对照一下，看看问题出在哪。
 
-[下载源码](https://github.com/gulagala001/DotMCP/archive/refs/heads/main.zip) · [安装与连接](docs/setup.md)
+[下载源码](https://github.com/gulagala001/DotMCP/archive/refs/heads/main.zip) · [安装与连接](docs/setup.zh-CN.md)
 
 ## 子代理可以在哪里工作？
 
@@ -43,6 +45,6 @@
 
 ## 开始使用
 
-准备一个能用 Dot 原生子代理和 MCP 事件订阅的 ChatGPT 账号，以及支持 MCP 的本地客户端。按[安装指南](docs/setup.md)连接一次，以后在项目目录运行 `uv run dot.py` 即可启动。
+准备一个能用 Dot 原生子代理和 MCP 事件订阅的 ChatGPT 账号，以及支持 MCP 的本地客户端。按[安装指南](docs/setup.zh-CN.md)连接一次，以后在项目目录运行 `uv run dot.py` 即可启动。
 
 默认使用 Tailscale Funnel，也可以选 ngrok。无需购买服务器或域名。DotMCP 本身不调用付费推理 API，可用模型和额度取决于你的账号。

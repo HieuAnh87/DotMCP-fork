@@ -1,5 +1,7 @@
 # DotMCP 安装与连接
 
+[English](setup.md) | 中文
+
 下载并解压 [DotMCP 主分支](https://github.com/gulagala001/DotMCP/archive/refs/heads/main.zip)。你需要一个支持 Dot、自定义 MCP、MCP Events 和原生子代理的 ChatGPT 账号，以及支持 MCP 的本地客户端。
 
 
