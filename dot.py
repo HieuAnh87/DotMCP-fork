@@ -38,8 +38,8 @@ def funnel_origin():
     else:
         print("在另一终端执行 tailscale funnel --bg 18788，按提示启用公网访问。")
         value = input("粘贴 Funnel HTTPS 地址（例如 https://device.example.ts.net）：").strip()
-    if not re.fullmatch(r"https://[a-z0-9-]+(?:[.][a-z0-9-]+)+[.]ts[.]net/?", value, re.I):
-        raise SystemExit("需要 Funnel 输出的 https://设备名.网络名.ts.net 根地址，不含 /mcp")
+    if not re.fullmatch(r"https://[a-z0-9-]+(?:[.][a-z0-9-]+)+/?", value, re.I):
+        raise SystemExit("需要 https:// 隧道根地址（任意域名，Cloudflare OK），不含 /mcp")
     origin = value.rstrip("/").lower()
     path.write_text(origin)
     return origin
@@ -72,14 +72,24 @@ async def serve(mode="tailscale"):
         for port in (18787, 18788):
             sock = socket.socket()
             sockets.append(sock)
-            sock.bind(("127.0.0.1", port))
+            sock.bind((os.environ.get("DOT_MCP_BIND", "127.0.0.1").strip() or "127.0.0.1", port))
         if mode == "ngrok":
             listener = await open_ngrok()
             origin = listener.url()
         else:
             origin = funnel_origin()
-        password = secrets.token_urlsafe(12)
+        pw_path = DATA / "password"
+        password = (os.environ.get("APPROVAL_PASSWORD") or "").strip()
+        if not password and pw_path.exists():
+            password = pw_path.read_text().strip()
+        if not password:
+            password = secrets.token_urlsafe(12)
+            pw_path.write_text(password)
+        secret_path = DATA / "session_secret"
+        if not secret_path.exists():
+            secret_path.write_text(secrets.token_urlsafe(32))
         os.environ.update(PUBLIC_DOMAIN=urlsplit(origin).netloc, APPROVAL_PASSWORD=password,
+                          SESSION_SECRET=secret_path.read_text().strip(),
                           AG_API_KEY=key.read_text().strip(), DOT_MCP_DB_PATH=str(DATA / "tasks.sqlite3"))
         import server
 
@@ -87,12 +97,16 @@ async def serve(mode="tailscale"):
             if scope["type"] == "http":
                 local = scope["server"][1] == 18787
                 path = scope["path"].rstrip("/")
-                private = path in ("", "/health", server.ORCHESTRATOR_PATH, "/chat") or path.startswith(("/api/", "/chat/"))
-                if path != "/favicon.ico" and local != private:
+                private = path in ("", "/health", server.ORCHESTRATOR_PATH) or path.startswith("/api/")
+                shared = (
+                    path == "/chat" or path.startswith("/chat/") or path == "/favicon.ico"
+                    or path == server.ORCHESTRATOR_PATH
+                )
+                if not shared and local != private:
                     return await server.Response(status_code=404)(scope, receive, send)
             await server.app(scope, receive, send)
 
-        print("本地面板: http://127.0.0.1:18787/chat\nDot MCP:", origin + "/mcp", "\n授权密码:", password, "\n本地主控:", LOCAL,
+        print("本地面板: http://127.0.0.1:18787/chat\n公网面板:", origin + "/chat", "\nDot MCP:", origin + "/mcp", "\n授权密码:", password, "\n公网主控:", origin + server.ORCHESTRATOR_PATH, "\n本地主控:", LOCAL,
               "\nstdio: uv run --directory \"" + str(DATA.parent) + "\" dot.py stdio", flush=True)
         config = uvicorn.Config(router, proxy_headers=False, access_log=False, ws="none")
         await uvicorn.Server(config).serve(sockets=sockets)
