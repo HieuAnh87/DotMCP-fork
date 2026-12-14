@@ -63,7 +63,10 @@ LOCKOUT_SECONDS = 300
 MAX_WEBHOOK_BYTES = 240_000                                               # Safe margin under 256 KiB
 
 MCP_EVENTS_EXTENSION = "io.modelcontextprotocol/events"
-SUPPORTED_VERSIONS = ("2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26")
+SUPPORTED_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")
+# Revision cao nhất server THUC SU implement: tools/list tra {"tools": [...]} khong co
+# resultType — resultType chi tro thanh bat buoc tu revision 2026-07-28.
+SERVER_PROTOCOL_VERSION = "2025-06-18"
 
 _FAIL_TRACKER: Dict[str, List[float]] = {}
 _LOCKED_UNTIL: Dict[str, float] = {}
@@ -1486,8 +1489,8 @@ async def dispatch_jsonrpc_message(
         )
 
     if method == "initialize":
-        req_ver = str(params.get("protocolVersion") or "2025-03-26")
-        chosen_ver = req_ver if req_ver in SUPPORTED_VERSIONS else "2025-03-26"
+        req_ver = str(params.get("protocolVersion") or SERVER_PROTOCOL_VERSION)
+        chosen_ver = req_ver if req_ver in SUPPORTED_VERSIONS else SERVER_PROTOCOL_VERSION
         return jrpc_ok(
             req_id,
             {
@@ -2185,8 +2188,8 @@ async def chat_api_run(request: Request) -> Response:
 
 
 def _chat_origin_ok(request: Request) -> bool:
-    origin = request.headers.get("origin", "")
-    return origin == "http://127.0.0.1:18787"
+    origin = request.headers.get("origin", "").rstrip("/")
+    return origin in ("http://127.0.0.1:18787", PUBLIC_ORIGIN)
 
 
 async def chat_api_control(request: Request) -> Response:
