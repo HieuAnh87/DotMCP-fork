@@ -5,3 +5,7 @@ __pycache__/
 .env*
 .DS_Store
 uv.lock
+
+# Cloudflare tunnel credentials (copy from ~/.cloudflared, not committed)
+cloudflared/*
+!cloudflared/README.md
