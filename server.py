@@ -1096,7 +1096,8 @@ async def handle_tool_call(http_client: httpx.AsyncClient, name: str, args: Dict
         snap = list_all_threads_snapshot(limit=30)
         pending = []
         for t in snap["threads"]:
-            if t["status"] != "waiting":
+            # Active batches are recovered via get_pending_runs. Completed threads can have ordinary follow-ups.
+            if t["status"] != "waiting" or (t["run"] and t["run"]["active_count"]):
                 continue
             if ch and t["channel"] != ch:
                 continue

@@ -188,7 +188,7 @@ def agent_payload(row, run, *, include_prompt=False, include_output=True, cancel
     data["actual_environment"] = act_env
     data.update(cfg)
     data["spec_check"] = {"status": status, "match": {"matched": True, "mismatch": False}.get(status), "warning": warning}
-    data["pending_question"] = json.loads(row["pending_question"]) if row["pending_question"] else None
+    data["pending_question"] = json.loads(row["pending_question"]) if row["status"] == "needs_input" and row["pending_question"] else None
     data["artifact_ids"] = json.loads(row["output_artifacts"])
     data["cancel_requested"] = cancel_requested
     if include_output:
@@ -367,7 +367,7 @@ class AgentRuntime:
                 note = require_text(data, "note", 1000, optional=True)
                 if not row["actual_model"]:
                     conn.execute(
-                        """UPDATE agents SET status = 'running', started_at = COALESCE(started_at, ?), actual_model = ?, actual_effort = ?,
+                        """UPDATE agents SET status = 'running', pending_question = NULL, started_at = COALESCE(started_at, ?), actual_model = ?, actual_effort = ?,
                         actual_environment = ? WHERE id = ?""",
                         (now, model, effort, env, agent_id),
                     )
