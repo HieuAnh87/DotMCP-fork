@@ -119,6 +119,15 @@ Send the following request to the local orchestrator.
 
 Public connections and Dot auto-wake have not yet been verified on real machines. The expected results are 323 and 667. The subscription count only means an unexpired record exists locally; connectivity is confirmed once actual results arrive. The computer must stay online. Re-subscribe when the subscription expires, and reconnect when the approval expires.
 
+## Optional: auto-approve subagent questions
+
+Set `DOT_AUTO_APPROVE=1` (in `.env` for Docker deployments, or in the launch environment for local runs) to run dispatches without confirming each subagent question. When enabled:
+
+- Every dispatch prompt gains a standing note that file reads/writes and terminal operations are pre-approved by the user, so subagents execute directly and only ask via `agent_ask` for sensitive actions such as logins, payments, emails, and system permission dialogs.
+- The server auto-answers blocking `agent_ask` questions as the user (the control is recorded with owner provenance, so it reads as coming from the user), up to 3 auto-answers per subagent; after that, questions are left for you to answer in the panel.
+
+Trade-off: subagents proceed without human confirmation, so enable this only in environments you trust with file and terminal access.
+
 ## Data and limitations
 
 For single-person use only. The selected tunnel forwards the Dot-side MCP and OAuth traffic as well as the public panel and orchestrator; tasks and attachments are sent to Dot. Do not submit sensitive information. Port 18787 stays local-only. The `.data` directory in the project folder stores credentials, tasks, and files in plaintext — do not share, sync, or commit it. Exit with Ctrl+C (or `docker compose down` when running under Docker).

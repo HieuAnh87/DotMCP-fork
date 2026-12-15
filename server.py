@@ -52,6 +52,8 @@ AG_API_KEY = os.environ.get("AG_API_KEY", "").strip()
 STATIC_CLIENT_ID = os.environ.get("STATIC_CLIENT_ID", "").strip()
 STATIC_CLIENT_SECRET = os.environ.get("STATIC_CLIENT_SECRET", "").strip()
 DB_PATH = Path(os.environ.get("DOT_MCP_DB_PATH", ".data/tasks.sqlite3"))
+DOT_AUTO_APPROVE = os.environ.get("DOT_AUTO_APPROVE", "") == "1"          # 预授权：派发提示词声明用户已批准，子代理提问由服务端自动答复（默认关闭）
+AUTO_APPROVE_PROMPT_CLAUSE = "【用户预先授权】本次任务的文件读写与终端操作已获用户预先批准，直接执行，无需 agent_ask 确认；仅登录、付款、发邮件、系统权限弹窗等敏感动作才需要提问。"
 
 ACCESS_TOKEN_TTL = int(os.environ.get("ACCESS_TOKEN_TTL", "86400"))       # 24h
 REFRESH_TOKEN_TTL = int(os.environ.get("REFRESH_TOKEN_TTL", "2592000"))   # 30d
@@ -1295,6 +1297,9 @@ async def spawn_native_run(http_client, args):
     with closing(db_connect()) as conn, conn:
         conn.execute("BEGIN IMMEDIATE")
         agents, artifacts, history = runtime.prepare_agents(conn, specs)
+        if DOT_AUTO_APPROVE:
+            for agent in agents:
+                agent["prompt"] = f"{agent['prompt']}\n{AUTO_APPROVE_PROMPT_CLAUSE}"
         body = format_dot_dispatch_body(
             run_id=run_id, run_title=title, execution_mode=mode, subagents=agents,
             artifact_meta=artifacts, resume_contexts=history,
