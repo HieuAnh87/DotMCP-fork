@@ -1,5 +1,6 @@
 # DotMCP + Cloudflare Tunnel — "bê đi đâu làm cũng dễ":
-# copy cả thư mục này (kèm .data/ và cloudflared/tunnel.json) sang máy khác, chạy `docker compose up -d` là xong.
+# copy cả thư mục này (kèm .data/ và cloudflared/tunnel.json) sang máy khác,
+# tạo .env từ .env.example (điền CLOUDFLARE_TUNNEL_ID), chạy `docker compose up -d` là xong.
 services:
   server:
     build: .
@@ -25,7 +26,7 @@ services:
       tunnel --no-autoupdate run
       --url http://server:18788
       --cred-file /etc/cloudflared/tunnel.json
-      aed0e943-e2a7-4e6a-b9b3-f4a548d9f981
+      ${CLOUDFLARE_TUNNEL_ID:?set CLOUDFLARE_TUNNEL_ID in .env (copy .env.example)}
     volumes:
       - ./cloudflared/tunnel.json:/etc/cloudflared/tunnel.json:ro
     depends_on:

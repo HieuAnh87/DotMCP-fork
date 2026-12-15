@@ -45,6 +45,6 @@
 
 ## 开始使用
 
-准备一个能用 Dot 原生子代理和 MCP 事件订阅的 ChatGPT 账号，以及支持 MCP 的本地客户端。按[安装指南](docs/setup.zh-CN.md)连接一次，以后在项目目录运行 `uv run dot.py` 即可启动。
+准备一个能用 Dot 原生子代理和 MCP 事件订阅的 ChatGPT 账号，以及支持 MCP 的本地客户端。按[安装指南](docs/setup.zh-CN.md)连接一次，以后在项目目录运行 `uv run dot.py` 即可启动。需要全天候公网部署时，同一指南中也有 Docker + Cloudflare Tunnel 的说明。
 
 默认使用 Tailscale Funnel，也可以选 ngrok。无需购买服务器或域名。DotMCP 本身不调用付费推理 API，可用模型和额度取决于你的账号。

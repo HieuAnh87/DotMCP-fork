@@ -1482,7 +1482,7 @@ async def dispatch_jsonrpc_message(
             req_id,
             {
                 "resultType": "complete",
-                "supportedVersions": ["2026-07-28"],
+                "supportedVersions": list(SUPPORTED_VERSIONS),
                 "capabilities": capabilities,
                 "serverInfo": server_info,
             },

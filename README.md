@@ -45,6 +45,6 @@ You can also replay past conversations in the local panel, or export an entire c
 
 ## Getting started
 
-You need a ChatGPT account with access to Dot native sub-agents and MCP event subscriptions, plus a local client that supports MCP. Connect once following the [installation guide](docs/setup.md); afterwards, run `uv run dot.py` in the project directory to start.
+You need a ChatGPT account with access to Dot native sub-agents and MCP event subscriptions, plus a local client that supports MCP. Connect once following the [installation guide](docs/setup.md); afterwards, run `uv run dot.py` in the project directory to start. For an always-on public deployment, a Docker + Cloudflare Tunnel setup is documented in the same guide.
 
 Tailscale Funnel is used by default; ngrok is also available. No server or domain purchase required. DotMCP itself does not call any paid inference APIs — available models and quota depend on your account.
