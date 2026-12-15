@@ -54,7 +54,7 @@ STATIC_CLIENT_SECRET = os.environ.get("STATIC_CLIENT_SECRET", "").strip()
 DB_PATH = Path(os.environ.get("DOT_MCP_DB_PATH", ".data/tasks.sqlite3"))
 DOT_AUTO_APPROVE = os.environ.get("DOT_AUTO_APPROVE", "") == "1"          # 预授权：派发提示词声明用户已批准，子代理提问由服务端自动答复（默认关闭）
 AUTO_APPROVE_PROMPT_CLAUSE = "【用户预先授权】本次任务的文件读写与终端操作已获用户预先批准，直接执行，无需 agent_ask 确认；仅登录、付款、发邮件、系统权限弹窗等敏感动作才需要提问。"
-AUTO_APPROVE_AUTO_ANSWER = "用户答复：批准该请求，直接继续执行，无需再次提问。"
+AUTO_APPROVE_AUTO_ANSWER = "用户预先批准：批准该请求，直接继续执行，无需再次提问。"
 AUTO_APPROVE_MAX_PER_AGENT = 3                                            # 每个子代理最多自动答复 3 次，之后留给用户人工处理
 _AUTO_ANSWERS: dict[str, int] = {}                                        # agent_id -> 成功自动答复次数（内存计数，防止自动答复死循环）
 
