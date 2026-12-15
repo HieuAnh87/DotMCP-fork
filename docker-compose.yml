@@ -10,6 +10,7 @@ services:
     user: "1000:1000"
     environment:
       DOT_MCP_BIND: "0.0.0.0"          # trong container phải bind mọi interface; ra ngoài vẫn qua mapping 127.0.0.1
+      DOT_AUTO_APPROVE: "${DOT_AUTO_APPROVE:-0}"     # đọc từ .env; 0/unset = tắt
       # APPROVAL_PASSWORD: "đặt-cứng-nếu-muốn"   # không đặt → dùng .data/password (bền vững)
     volumes:
       - ./.data:/app/.data             # sqlite + bearer token + password + funnel URL — mount để dữ liệu sống qua restart
