@@ -3,6 +3,7 @@ __pycache__/
 .data/
 *.sqlite3*
 .env*
+!.env.example
 .DS_Store
 uv.lock
 
