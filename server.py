@@ -54,6 +54,9 @@ STATIC_CLIENT_SECRET = os.environ.get("STATIC_CLIENT_SECRET", "").strip()
 DB_PATH = Path(os.environ.get("DOT_MCP_DB_PATH", ".data/tasks.sqlite3"))
 DOT_AUTO_APPROVE = os.environ.get("DOT_AUTO_APPROVE", "") == "1"          # 预授权：派发提示词声明用户已批准，子代理提问由服务端自动答复（默认关闭）
 AUTO_APPROVE_PROMPT_CLAUSE = "【用户预先授权】本次任务的文件读写与终端操作已获用户预先批准，直接执行，无需 agent_ask 确认；仅登录、付款、发邮件、系统权限弹窗等敏感动作才需要提问。"
+AUTO_APPROVE_AUTO_ANSWER = "用户预先授权自动答复：批准该请求，直接继续执行，无需再次提问。"
+AUTO_APPROVE_MAX_PER_AGENT = 3                                            # 每个子代理最多自动答复 3 次，之后留给用户人工处理
+_AUTO_ANSWERS: dict[str, int] = {}                                        # agent_id -> 成功自动答复次数（内存计数，防止自动答复死循环）
 
 ACCESS_TOKEN_TTL = int(os.environ.get("ACCESS_TOKEN_TTL", "86400"))       # 24h
 REFRESH_TOKEN_TTL = int(os.environ.get("REFRESH_TOKEN_TTL", "2592000"))   # 30d
@@ -1390,6 +1393,24 @@ async def steer_native_run(http_client, args, *, sender="gemini"):
     return {"ok": True, "run_id": run["id"], "controls": controls, "webhook_deliveries": results}
 
 
+async def auto_answer_if_needed(http_client, agent_id: str, blocking: bool) -> None:
+    """DOT_AUTO_APPROVE 开启且提问为阻塞时，以用户名义自动答复。
+
+    经 steer_native_run（sender="user"）插入 answer 控制指令并推送 task.dispatched
+    webhook，子代理才能收到答复并解除阻塞；每个子代理最多自动答复 3 次，之后留给用户。
+    """
+    if not (DOT_AUTO_APPROVE and blocking):
+        return
+    if _AUTO_ANSWERS.get(agent_id, 0) >= AUTO_APPROVE_MAX_PER_AGENT:
+        return
+    await steer_native_run(
+        http_client,
+        {"agent_id": agent_id, "action": "answer", "message": AUTO_APPROVE_AUTO_ANSWER},
+        sender="user",
+    )
+    _AUTO_ANSWERS[agent_id] = _AUTO_ANSWERS.get(agent_id, 0) + 1  # 仅统计成功答复
+
+
 def structured_legacy_callback(name, args):
     run_id = require_text(args, "thread_id", 100)
     if runtime.get(run_id, details=False) is None:
@@ -1442,6 +1463,9 @@ async def handle_role_tool(http_client, name, args, *, orchestrator, local):
             result = runtime.pending(args)
         elif name in ("agent_start", "agent_progress", "agent_ask", "agent_complete"):
             result = runtime.report(name, args)
+            if name == "agent_ask":
+                # report 成功且 blocking=True 时提问已入账（status=needs_input）；再经 steer 路径自动答复。
+                await auto_answer_if_needed(http_client, args["agent_id"], args.get("blocking", True) is True)
         elif name in ("dot_status_update", "dot_reply"):
             result = structured_legacy_callback(name, args)
             if result is None:

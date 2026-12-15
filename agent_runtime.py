@@ -4,7 +4,6 @@ from __future__ import annotations
 import base64
 import binascii
 import json
-import os
 import secrets
 import sqlite3
 import time
@@ -16,9 +15,6 @@ TERMINAL = ("completed", "partial", "failed", "cancelled")
 ACTIVE_SQL = "status IN ('queued', 'running', 'needs_input')"
 MAX_ARTIFACT_BYTES = 4 * 1024 * 1024
 MAX_TEXT_BYTES = 1024 * 1024
-DOT_AUTO_APPROVE = os.environ.get("DOT_AUTO_APPROVE", "") == "1"  # 与 server.py 同名开关：子代理提问自动答复（默认关闭）
-AUTO_APPROVE_MAX_PER_AGENT = 3  # 每个子代理最多自动答复 3 次，之后留给用户人工处理
-AUTO_APPROVE_ANSWER = "用户预先授权自动答复：批准该请求，直接继续执行，无需再次提问。"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS agent_runs (
@@ -263,7 +259,6 @@ class AgentRuntime:
     def __init__(self, connect, changed):
         self.connect = connect
         self.changed = changed
-        self.auto_answers = {}  # agent_id -> 已自动答复次数（内存计数，防止自动答复死循环）
 
     def get(self, run_id, **opts):
         with closing(self.connect()) as conn:
@@ -402,20 +397,6 @@ class AgentRuntime:
                 if blocking:
                     conn.execute("UPDATE agents SET status = 'needs_input', pending_question = ? WHERE id = ?", (as_json(pending), agent_id))
                 record_event(conn, run_id, agent_id, "question", {"summary": question, "options": options, "blocking": blocking}, now)
-                if DOT_AUTO_APPROVE and blocking:
-                    # 预授权开启时，服务端直接以用户名义自动答复（每代理最多 3 次，之后留给用户）。
-                    used = self.auto_answers.get(agent_id, 0)
-                    if used < AUTO_APPROVE_MAX_PER_AGENT:
-                        self.auto_answers[agent_id] = used + 1
-                        conn.execute(
-                            "INSERT INTO agent_controls VALUES (?, ?, ?, ?, ?, ?, ?)",
-                            (new_id("ctl"), agent_id, "answer", AUTO_APPROVE_ANSWER, "[]", now, None),
-                        )
-                        record_event(conn, run_id, agent_id, "control", {
-                            "action": "answer", "summary": "答复提问",
-                            "content": AUTO_APPROVE_ANSWER, "artifact_ids": [],
-                            "created_by": "human",
-                        }, now)
             elif name == "agent_complete":
                 status = data.get("status")
                 if status not in TERMINAL:
